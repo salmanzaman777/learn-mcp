@@ -12,20 +12,32 @@ const Reply = z.object({
 	}),
 });
 
-// Calls a tool through the real Worker fetch handler, as a client would over HTTP.
-export async function callTool(name: string, args: object, id = 1): Promise<z.infer<typeof Reply>> {
+const ToolList = z.object({
+	result: z.object({
+		tools: z.array(
+			z.object({
+				name: z.string(),
+				outputSchema: z.object({}).loose().optional(),
+				annotations: z.record(z.string(), z.unknown()).default({}),
+			}),
+		),
+	}),
+});
+
+// Sends one JSON-RPC request through the real Worker fetch handler, as a client would over HTTP.
+async function post<T>(
+	schema: z.ZodType<T>,
+	id: number,
+	method: string,
+	params: object,
+): Promise<T> {
 	const response = await exports.default.fetch("https://example.com/mcp", {
 		method: "POST",
 		headers: {
 			"Content-Type": "application/json",
 			Accept: "application/json, text/event-stream",
 		},
-		body: JSON.stringify({
-			jsonrpc: "2.0",
-			id,
-			method: "tools/call",
-			params: { name, arguments: args },
-		}),
+		body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
 	});
 	expect(response.status).toBe(200);
 	// The handler may answer as plain JSON or as one server-sent event; accept both.
@@ -33,5 +45,13 @@ export async function callTool(name: string, args: object, id = 1): Promise<z.in
 	const json = text.startsWith("{")
 		? text
 		: (text.split("\n").find((line) => line.startsWith("data: ")) ?? "").slice(6);
-	return Reply.parse(JSON.parse(json));
+	return schema.parse(JSON.parse(json));
+}
+
+export async function callTool(name: string, args: object, id = 1): Promise<z.infer<typeof Reply>> {
+	return post(Reply, id, "tools/call", { name, arguments: args });
+}
+
+export async function listTools(): Promise<z.infer<typeof ToolList>["result"]["tools"]> {
+	return (await post(ToolList, 1, "tools/list", {})).result.tools;
 }

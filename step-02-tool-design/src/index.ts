@@ -25,16 +25,26 @@ type NoteSummary = z.infer<typeof NoteSummary>;
 // Every note key starts with this prefix, so list_notes can find them all.
 const key = (id: string) => `note:${id}`;
 
+// Every error says what went wrong and what the model can do next, so it can recover
+// instead of guessing. Bad input never reaches these handlers: the SDK checks each
+// call against its Zod schema first and returns the field and the reason as an error.
+function toolError(text: string) {
+	return { isError: true, content: [{ type: "text" as const, text }] };
+}
+
 function notFound(id: string) {
-	return {
-		isError: true,
-		content: [
-			{
-				type: "text" as const,
-				text: `No note with ID ${id}. Call list_notes to see the IDs of the notes that exist.`,
-			},
-		],
-	};
+	return toolError(
+		`No note with ID ${id}. Call list_notes to see the IDs of the notes that exist.`,
+	);
+}
+
+// KV can fail (an outage, or the free plan's daily write limit). The raw error goes to
+// Workers Logs for us; the model gets a plain message and whether anything changed.
+function storeError(error: unknown, outcome: string) {
+	console.error("KV request failed", error);
+	return toolError(
+		`The notes store didn't respond. ${outcome} Wait a few seconds and try again; if it keeps failing, tell the user the notes service is unavailable.`,
+	);
 }
 
 // The factory runs once per request: every request gets a brand-new McpServer,
@@ -72,19 +82,28 @@ function createServer(): McpServer {
 			annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		},
 		async ({ limit, cursor }) => {
-			const page = await env.NOTES.list<Omit<NoteSummary, "id">>({
-				prefix: "note:",
-				limit,
-				cursor,
+			let page: KVNamespaceListResult<Omit<NoteSummary, "id">>;
+			try {
+				page = await env.NOTES.list({ prefix: "note:", limit, cursor });
+			} catch (error) {
+				// A cursor is opaque and expires, so a bad one is the likeliest cause when one was given.
+				return cursor
+					? toolError(
+							"That cursor is invalid or has expired. Call list_notes again without a cursor to start from the first page.",
+						)
+					: storeError(error, "No notes were listed.");
+			}
+			// Parse rather than trust: skip any key without valid metadata instead of failing the whole list.
+			const notes = page.keys.flatMap((k) => {
+				const parsed = NoteSummary.safeParse({ id: k.name.slice("note:".length), ...k.metadata });
+				return parsed.success ? [parsed.data] : [];
 			});
-			// Parse rather than trust: a key written without metadata fails loudly here.
-			const notes = page.keys.map((k) =>
-				NoteSummary.parse({ id: k.name.slice("note:".length), ...k.metadata }),
-			);
 			const nextCursor = page.list_complete ? undefined : page.cursor;
 			const text =
 				notes.length === 0
-					? "There are no notes yet."
+					? cursor
+						? "No more notes: that was the last page."
+						: "There are no notes yet."
 					: `${notes.length} note(s):\n` +
 						notes.map((n) => `- ${n.title} [${n.category}] (${n.id})`).join("\n") +
 						(nextCursor ? "\nMore notes exist: call list_notes again with the cursor." : "");
@@ -103,7 +122,12 @@ function createServer(): McpServer {
 			annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		},
 		async ({ id }) => {
-			const note = await env.NOTES.get<Note>(key(id), "json");
+			let note: Note | null;
+			try {
+				note = await env.NOTES.get<Note>(key(id), "json");
+			} catch (error) {
+				return storeError(error, "The note wasn't read.");
+			}
 			if (!note) {
 				return notFound(id);
 			}
@@ -147,13 +171,17 @@ function createServer(): McpServer {
 				createdAt: new Date().toISOString(),
 			};
 			const { id, ...summary } = note;
-			await env.NOTES.put(key(id), JSON.stringify(note), {
-				metadata: {
-					title: summary.title,
-					category: summary.category,
-					createdAt: summary.createdAt,
-				},
-			});
+			try {
+				await env.NOTES.put(key(id), JSON.stringify(note), {
+					metadata: {
+						title: summary.title,
+						category: summary.category,
+						createdAt: summary.createdAt,
+					},
+				});
+			} catch (error) {
+				return storeError(error, "The note was not saved.");
+			}
 			return {
 				content: [{ type: "text", text: `Created note "${title}" (${id}).` }],
 				structuredContent: note,
@@ -177,11 +205,19 @@ function createServer(): McpServer {
 			},
 		},
 		async ({ id }) => {
-			// Check first, so deleting a wrong ID says so instead of silently succeeding.
-			if ((await env.NOTES.get(key(id))) === null) {
-				return notFound(id);
+			try {
+				// Check first, so deleting a wrong ID says so instead of silently succeeding.
+				if ((await env.NOTES.get(key(id))) === null) {
+					return notFound(id);
+				}
+				await env.NOTES.delete(key(id));
+			} catch (error) {
+				// The failure may have come after the delete reached KV, so don't claim either way.
+				return storeError(
+					error,
+					"The note may or may not have been deleted; call get_note to check.",
+				);
 			}
-			await env.NOTES.delete(key(id));
 			return {
 				content: [{ type: "text", text: `Deleted note ${id}.` }],
 				structuredContent: { id, deleted: true as const },
