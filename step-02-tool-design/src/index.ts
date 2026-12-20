@@ -1,76 +1,190 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
+import { env } from "cloudflare:workers";
 import { z } from "zod";
 
+// One schema per shape gives the TypeScript type, the runtime check and the JSON Schema.
+const Category = z
+	.enum(["general", "customer", "order", "supplier", "product"])
+	.describe("What the note is about. Use general when none of the others fit.");
+const NoteId = z.uuid().describe("The note's ID, as returned by list_notes or create_note.");
+
+const Note = z.object({
+	id: NoteId,
+	title: z.string(),
+	body: z.string(),
+	category: Category,
+	createdAt: z.string().describe("When the note was created, ISO 8601 UTC."),
+});
+type Note = z.infer<typeof Note>;
+
+// The list view keeps title and category in KV metadata, so listing never reads every note.
+const NoteSummary = Note.pick({ id: true, title: true, category: true, createdAt: true });
+type NoteSummary = z.infer<typeof NoteSummary>;
+
+// Every note key starts with this prefix, so list_notes can find them all.
+const key = (id: string) => `note:${id}`;
+
+function notFound(id: string) {
+	return {
+		isError: true,
+		content: [
+			{
+				type: "text" as const,
+				text: `No note with ID ${id}. Call list_notes to see the IDs of the notes that exist.`,
+			},
+		],
+	};
+}
+
 // The factory runs once per request: every request gets a brand-new McpServer,
-// so no request's data can leak into another's.
+// so no request's data can leak into another's. The notes themselves live in KV.
 function createServer(): McpServer {
-	const server = new McpServer({ name: "learn-mcp-step-02", version: "0.1.0" });
+	const server = new McpServer({ name: "learn-mcp-step-02", version: "0.2.0" });
 
 	server.registerTool(
-		"greet",
+		"list_notes",
 		{
-			title: "Greet a person",
+			title: "List notes",
 			description:
-				"Say hello to someone by name. Use this when the user asks you to greet, welcome or say hi to a person.",
+				"List saved notes, in no particular order, showing each note's ID, title, category and creation time but not its body. Use this to find a note's ID or to see what notes exist; then call get_note to read one in full.",
 			inputSchema: z.object({
-				name: z.string().trim().min(1).max(100).describe("The person's name, e.g. Ayesha."),
+				limit: z
+					.number()
+					.int()
+					.min(1)
+					.max(50)
+					.default(20)
+					.describe("How many notes to return, 1 to 50. Defaults to 20."),
+				cursor: z
+					.string()
+					.max(1024)
+					.optional()
+					.describe("The nextCursor from a previous list_notes call, to get the next page."),
 			}),
-			outputSchema: z.object({ greeting: z.string() }),
-			annotations: { readOnlyHint: true, openWorldHint: false },
+			outputSchema: z.object({
+				notes: z.array(NoteSummary),
+				nextCursor: z
+					.string()
+					.optional()
+					.describe("Pass this as cursor to get more notes. Absent on the last page."),
+			}),
+			annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		},
-		({ name }) => {
-			const greeting = `Hello, ${name}! Welcome to Stockroom.`;
-			return { content: [{ type: "text", text: greeting }], structuredContent: { greeting } };
+		async ({ limit, cursor }) => {
+			const page = await env.NOTES.list<Omit<NoteSummary, "id">>({
+				prefix: "note:",
+				limit,
+				cursor,
+			});
+			// Parse rather than trust: a key written without metadata fails loudly here.
+			const notes = page.keys.map((k) =>
+				NoteSummary.parse({ id: k.name.slice("note:".length), ...k.metadata }),
+			);
+			const nextCursor = page.list_complete ? undefined : page.cursor;
+			const text =
+				notes.length === 0
+					? "There are no notes yet."
+					: `${notes.length} note(s):\n` +
+						notes.map((n) => `- ${n.title} [${n.category}] (${n.id})`).join("\n") +
+						(nextCursor ? "\nMore notes exist: call list_notes again with the cursor." : "");
+			return { content: [{ type: "text", text }], structuredContent: { notes, nextCursor } };
 		},
 	);
 
 	server.registerTool(
-		"get_time",
+		"get_note",
 		{
-			title: "Get the current time",
+			title: "Read a note",
 			description:
-				"Get the current date and time, optionally in a specific timezone. Use this when the user asks what time or date it is, anywhere in the world. Defaults to UTC.",
-			inputSchema: z.object({
-				timezone: z
-					.string()
-					.min(1)
-					.max(64)
-					.optional()
-					.describe("IANA timezone name, e.g. Asia/Karachi or America/New_York. Omit for UTC."),
-			}),
-			outputSchema: z.object({
-				timezone: z.string(),
-				local: z.string().describe("Human-readable local date and time."),
-				iso: z.string().describe("The same instant in ISO 8601, UTC."),
-			}),
-			annotations: { readOnlyHint: true, openWorldHint: false },
+				"Read one note in full, including its body, by ID. Use this when the user wants the contents of a specific note. If you don't have the ID, call list_notes first.",
+			inputSchema: z.object({ id: NoteId }),
+			outputSchema: Note,
+			annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		},
-		({ timezone = "UTC" }) => {
-			const now = new Date();
-			let local: string;
-			try {
-				local = new Intl.DateTimeFormat("en-GB", {
-					timeZone: timezone,
-					dateStyle: "full",
-					timeStyle: "long",
-				}).format(now);
-			} catch {
-				// Intl throws a RangeError for unknown zones; return a hint the model can act on.
-				return {
-					isError: true,
-					content: [
-						{
-							type: "text",
-							text: `Unknown timezone "${timezone}". Use an IANA name such as Asia/Karachi, Europe/London or UTC.`,
-						},
-					],
-				};
+		async ({ id }) => {
+			const note = await env.NOTES.get<Note>(key(id), "json");
+			if (!note) {
+				return notFound(id);
 			}
-			const result = { timezone, local, iso: now.toISOString() };
 			return {
-				content: [{ type: "text", text: `It is ${local} (${timezone}).` }],
-				structuredContent: result,
+				content: [{ type: "text", text: `${note.title} [${note.category}]\n\n${note.body}` }],
+				structuredContent: note,
+			};
+		},
+	);
+
+	server.registerTool(
+		"create_note",
+		{
+			title: "Create a note",
+			description:
+				"Save a new note with a title, a body and a category. Use this when the user asks you to note, remember, write down or save something. It always creates a new note and never changes an existing one.",
+			inputSchema: z.object({
+				title: z.string().trim().min(1).max(120).describe("A short title, e.g. Call Ali Traders."),
+				body: z
+					.string()
+					.trim()
+					.min(1)
+					.max(5000)
+					.describe("The note's text, up to 5,000 characters."),
+				category: Category.default("general"),
+			}),
+			outputSchema: Note,
+			annotations: {
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: false,
+				openWorldHint: false,
+			},
+		},
+		async ({ title, body, category }) => {
+			const note: Note = {
+				id: crypto.randomUUID(),
+				title,
+				body,
+				category,
+				createdAt: new Date().toISOString(),
+			};
+			const { id, ...summary } = note;
+			await env.NOTES.put(key(id), JSON.stringify(note), {
+				metadata: {
+					title: summary.title,
+					category: summary.category,
+					createdAt: summary.createdAt,
+				},
+			});
+			return {
+				content: [{ type: "text", text: `Created note "${title}" (${id}).` }],
+				structuredContent: note,
+			};
+		},
+	);
+
+	server.registerTool(
+		"delete_note",
+		{
+			title: "Delete a note",
+			description:
+				"Permanently delete one note by ID. Use this only when the user asks to delete or remove a specific note. If you don't have the ID, call list_notes first.",
+			inputSchema: z.object({ id: NoteId }),
+			outputSchema: z.object({ id: NoteId, deleted: z.literal(true) }),
+			annotations: {
+				readOnlyHint: false,
+				destructiveHint: true,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+		},
+		async ({ id }) => {
+			// Check first, so deleting a wrong ID says so instead of silently succeeding.
+			if ((await env.NOTES.get(key(id))) === null) {
+				return notFound(id);
+			}
+			await env.NOTES.delete(key(id));
+			return {
+				content: [{ type: "text", text: `Deleted note ${id}.` }],
+				structuredContent: { id, deleted: true as const },
 			};
 		},
 	);
@@ -86,4 +200,4 @@ export default {
 	fetch(request, env, ctx): Promise<Response> {
 		return handler(request, env, ctx);
 	},
-} satisfies ExportedHandler;
+} satisfies ExportedHandler<Env>;
