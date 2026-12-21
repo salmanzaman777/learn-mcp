@@ -3,7 +3,7 @@
 Live server: https://learn-mcp-step-01.bi-genie.workers.dev/mcp
 Route: FDE Hackathon
 Hours: in class 3 · at home 0 · total 3
-I built this with Claude Code, reviewed the changes and tested both tools myself in Claude and ChatGPT.
+I built this with Claude Code, reviewed the changes and tested greet myself in Claude and ChatGPT.
 
 ## What I built and how to run it
 
