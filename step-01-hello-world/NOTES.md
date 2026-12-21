@@ -3,6 +3,7 @@
 Live server: https://learn-mcp-step-01.bi-genie.workers.dev/mcp
 Route: FDE Hackathon
 Hours: in class 3 · at home 0 · total 3
+I built this with Claude Code, reviewed the changes and tested both tools myself in Claude and ChatGPT.
 
 ## What I built and how to run it
 
@@ -34,6 +35,6 @@ Practice:
 
 ## Reflection
 
-- What I learned: a stateless server builds a fresh McpServer for every request, so one user's call can't leak into another's. When I shared one server, it broke with HTTP 500s.
-- What was hard, and how I got past it: cf init treats a folder that isn't empty as an existing project, so I ran it in a temp folder and copied the files in. Reading Cloudflare's long scope list before allowing sign-in took care too.
-- What I will learn next on my own: Step 02, adding real tools and data to my MCP server.
+- What I learned: Creating a fresh MCP server per request keeps concurrent requests independent.
+- What was hard, and how I got past it: cf init treated my non-empty folder as an existing project, so I ran it in a temporary folder and copied the files across.
+- What I'll learn next: How to design tools that models can confidently select and use correctly in Step 02.
