@@ -9,7 +9,7 @@ I built this with Claude Code, reviewed the changes and tested greet myself in C
 
 I built a remote MCP server on Cloudflare Workers with two read-only tools. greet welcomes users by name, while get_time returns the current time for any IANA timezone, defaults to UTC, and provides a clear error for invalid inputs.
 
-I used createMcpHandler with SDK v2 and exposed the server over Streamable HTTP at /mcp. To run it locally, execute `npm install` followed by `npx cf dev`, then connect the MCP Inspector to the `/mcp` endpoint using the host and port printed by `npx cf dev`.
+I used createMcpHandler with SDK v2 and exposed the server over Streamable HTTP at /mcp. To run it locally, execute `npm install` followed by `npx cf dev`, then connect the MCP Inspector to the `/mcp` endpoint using the host and port printed by `npx cf dev`. I run the tests with npm test and deploy with npm run deploy.
 
 ## My decisions
 
