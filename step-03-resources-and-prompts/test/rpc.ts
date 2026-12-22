@@ -48,6 +48,16 @@ async function post<T>(
 	return schema.parse(JSON.parse(json));
 }
 
+// Any JSON-RPC method, for resources and prompts. The reply holds either a result or an error.
+const AnyReply = z.object({
+	result: z.record(z.string(), z.unknown()).optional(),
+	error: z.object({ code: z.number(), message: z.string() }).optional(),
+});
+
+export async function rpc(method: string, params: object): Promise<z.infer<typeof AnyReply>> {
+	return post(AnyReply, 1, method, params);
+}
+
 export async function callTool(name: string, args: object, id = 1): Promise<z.infer<typeof Reply>> {
 	return post(Reply, id, "tools/call", { name, arguments: args });
 }
