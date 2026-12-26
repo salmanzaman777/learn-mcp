@@ -1,6 +1,7 @@
 import { exports } from "cloudflare:workers";
 import { expect } from "vite-plus/test";
 import { z } from "zod";
+import { connect, RESOURCE } from "./oauth.ts";
 
 // Parsing the reply gives the tests a typed result instead of `any`.
 const Reply = z.object({
@@ -24,6 +25,11 @@ const ToolList = z.object({
 	}),
 });
 
+// Every call needs a token now. One signed-in user per test file is enough here.
+let token: Promise<string> | undefined;
+const signedIn = () =>
+	(token ??= connect({ id: 1000, login: "rep", name: "Rep", email: "rep@example.com" }));
+
 // Sends one JSON-RPC request through the real Worker fetch handler, as a client would over HTTP.
 async function post<T>(
 	schema: z.ZodType<T>,
@@ -31,11 +37,14 @@ async function post<T>(
 	method: string,
 	params: object,
 ): Promise<T> {
-	const response = await exports.default.fetch("https://example.com/mcp", {
+	const response = await exports.default.fetch(RESOURCE, {
 		method: "POST",
 		headers: {
+			// Every real request has a Host header; a hand-made one has to add it.
+			Host: new URL(RESOURCE).host,
 			"Content-Type": "application/json",
 			Accept: "application/json, text/event-stream",
+			Authorization: `Bearer ${await signedIn()}`,
 		},
 		body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
 	});

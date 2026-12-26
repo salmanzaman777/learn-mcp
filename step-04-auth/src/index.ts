@@ -3,6 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { createAuth } from "./auth.ts";
+import { type Identity, identityOf, serveMcp } from "./identity.ts";
 import { PAGES, renderPage } from "./pages.ts";
 
 // One schema per shape gives the TypeScript type, the runtime check and the JSON Schema.
@@ -65,7 +66,9 @@ function storeError(error: unknown, outcome: string) {
 
 // The factory runs once per request: every request gets a brand-new McpServer,
 // so no request's data can leak into another's. The notes themselves live in KV.
-function createServer(): McpServer {
+// Built for each request, so every tool below can use `identity`: { userId, orgId, role }.
+// Instruction 6 uses it to give each user their own notes.
+function createServer(identity: Identity): McpServer {
 	const server = new McpServer({ name: "learn-mcp-step-04", version: "0.4.0" });
 
 	server.registerTool(
@@ -346,10 +349,10 @@ function createServer(): McpServer {
 // holding a subscriptions/listen stream open on the same isolate hear a change.
 // That's fine here: the notification is just a hint to re-list, and resources/list
 // always reads KV fresh.
-const handler = createMcpHandler(createServer);
+const handler = createMcpHandler(({ authInfo }) => createServer(identityOf(authInfo)));
 
 export default {
-	async fetch(request, env, ctx): Promise<Response> {
+	async fetch(request, env): Promise<Response> {
 		const { pathname } = new URL(request.url);
 		// Better Auth answers its own routes and the discovery metadata clients look for.
 		if (pathname.startsWith("/api/auth/") || pathname.startsWith("/.well-known/")) {
@@ -358,7 +361,7 @@ export default {
 		if (request.method === "GET" && PAGES.has(pathname)) {
 			return renderPage(createAuth(env), env.AUTH_DB, request);
 		}
-		// Not protected yet: instruction 5 puts a token check in front of this.
-		return handler(request, env, ctx);
+		if (pathname === "/mcp") return serveMcp(handler, request, env);
+		return new Response("Not Found", { status: 404 });
 	},
 } satisfies ExportedHandler<Env>;

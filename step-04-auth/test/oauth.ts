@@ -159,6 +159,18 @@ export class Browser {
 	}
 }
 
+// The whole sign-in in one call: returns the token an AI app would send to /mcp.
+export async function connect(user: GitHubUser): Promise<string> {
+	const outside = fakeOutsideWorld();
+	try {
+		const browser = new Browser();
+		const consentPage = await browser.signIn(user, await browser.authorize());
+		return (await browser.exchange(await browser.consent(consentPage))).access_token;
+	} finally {
+		outside.mockRestore();
+	}
+}
+
 const Claims = z.looseObject({
 	iss: z.string(),
 	sub: z.string(),
