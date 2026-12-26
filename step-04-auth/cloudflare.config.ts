@@ -12,6 +12,12 @@ export default defineConfig({
 			// `cf kv namespaces create --title learn-mcp-step-04-notes`.
 			// Local dev and tests use a simulated namespace, not this one.
 			NOTES: bindings.kv({ id: "cf1591f5a8a24833bfac791e8c478bf1" }),
+			// Sign-in data only: users, sessions, companies and connected apps. Created with
+			// `cf d1 create --name learn-mcp-step-04-auth`. Local dev and tests use a simulated one.
+			AUTH_DB: bindings.d1({
+				name: "learn-mcp-step-04-auth",
+				id: "ba66949f-4c7b-4f27-9707-565be8d2baec",
+			}),
 		},
 		observability: {
 			enabled: true,
