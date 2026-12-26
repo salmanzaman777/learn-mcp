@@ -25,7 +25,7 @@ const ToolList = z.object({
 	}),
 });
 
-// Every call needs a token now. One signed-in user per test file is enough here.
+// Every call needs a token. Tests about one user leave it out and get this shared one.
 let token: Promise<string> | undefined;
 const signedIn = () =>
 	(token ??= connect({ id: 1000, login: "rep", name: "Rep", email: "rep@example.com" }));
@@ -36,6 +36,7 @@ async function post<T>(
 	id: number,
 	method: string,
 	params: object,
+	asUser?: string,
 ): Promise<T> {
 	const response = await exports.default.fetch(RESOURCE, {
 		method: "POST",
@@ -44,7 +45,7 @@ async function post<T>(
 			Host: new URL(RESOURCE).host,
 			"Content-Type": "application/json",
 			Accept: "application/json, text/event-stream",
-			Authorization: `Bearer ${await signedIn()}`,
+			Authorization: `Bearer ${asUser ?? (await signedIn())}`,
 		},
 		body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
 	});
@@ -63,12 +64,21 @@ const AnyReply = z.object({
 	error: z.object({ code: z.number(), message: z.string() }).optional(),
 });
 
-export async function rpc(method: string, params: object): Promise<z.infer<typeof AnyReply>> {
-	return post(AnyReply, 1, method, params);
+export async function rpc(
+	method: string,
+	params: object,
+	asUser?: string,
+): Promise<z.infer<typeof AnyReply>> {
+	return post(AnyReply, 1, method, params, asUser);
 }
 
-export async function callTool(name: string, args: object, id = 1): Promise<z.infer<typeof Reply>> {
-	return post(Reply, id, "tools/call", { name, arguments: args });
+export async function callTool(
+	name: string,
+	args: object,
+	id = 1,
+	asUser?: string,
+): Promise<z.infer<typeof Reply>> {
+	return post(Reply, id, "tools/call", { name, arguments: args }, asUser);
 }
 
 export async function listTools(): Promise<z.infer<typeof ToolList>["result"]["tools"]> {

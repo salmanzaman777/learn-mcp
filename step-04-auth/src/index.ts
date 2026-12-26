@@ -25,17 +25,21 @@ type Note = z.infer<typeof Note>;
 const NoteSummary = Note.pick({ id: true, title: true, category: true, createdAt: true });
 type NoteSummary = z.infer<typeof NoteSummary>;
 
-// Every note key starts with this prefix, so list_notes can find them all.
-const key = (id: string) => `note:${id}`;
+const Member = z.object({ name: z.string(), email: z.string(), role: z.string() });
+
+// Every note key starts with its company and owner, so one user's keys can't reach another's.
+const notePrefix = ({ orgId, userId }: Identity) => `org:${orgId}:user:${userId}:note:`;
 
 // Each note is also a resource at note://<id>, so the host can attach it to a chat.
 const noteUri = (id: string) => `note://${id}`;
 
-// Parse rather than trust: skip any key without valid metadata instead of failing the whole list.
-function toSummaries(keys: KVNamespaceListKey<unknown>[]): NoteSummary[] {
+// Parse rather than trust: skip any key without valid metadata instead of failing the whole list,
+// and any key outside the caller's prefix, whatever cursor they sent.
+function toSummaries(keys: KVNamespaceListKey<unknown>[], prefix: string): NoteSummary[] {
 	return keys.flatMap((k) => {
+		if (!k.name.startsWith(prefix)) return [];
 		const parsed = NoteSummary.safeParse({
-			id: k.name.slice("note:".length),
+			id: k.name.slice(prefix.length),
 			...(k.metadata as object),
 		});
 		return parsed.success ? [parsed.data] : [];
@@ -66,9 +70,10 @@ function storeError(error: unknown, outcome: string) {
 
 // The factory runs once per request: every request gets a brand-new McpServer,
 // so no request's data can leak into another's. The notes themselves live in KV.
-// Built for each request, so every tool below can use `identity`: { userId, orgId, role }.
-// Instruction 6 uses it to give each user their own notes.
+// `identity` was verified for this request, and is the only source of the company and user.
 function createServer(identity: Identity): McpServer {
+	const prefix = notePrefix(identity);
+	const key = (id: string) => prefix + id;
 	const server = new McpServer({ name: "learn-mcp-step-04", version: "0.4.0" });
 
 	server.registerTool(
@@ -76,7 +81,7 @@ function createServer(identity: Identity): McpServer {
 		{
 			title: "List notes",
 			description:
-				"List saved notes, in no particular order, showing each note's ID, title, category and creation time but not its body. Use this to find a note's ID or to see what notes exist; then call get_note to read one in full.",
+				"List the signed-in user's own notes, in no particular order, showing each note's ID, title, category and creation time but not its body. Use this to find a note's ID or to see what notes exist; then call get_note to read one in full.",
 			inputSchema: z.object({
 				limit: z
 					.number()
@@ -103,7 +108,7 @@ function createServer(identity: Identity): McpServer {
 		async ({ limit, cursor }) => {
 			let page: KVNamespaceListResult<Omit<NoteSummary, "id">>;
 			try {
-				page = await env.NOTES.list({ prefix: "note:", limit, cursor });
+				page = await env.NOTES.list({ prefix, limit, cursor });
 			} catch (error) {
 				// A cursor is opaque and expires, so a bad one is the likeliest cause when one was given.
 				return cursor
@@ -112,7 +117,7 @@ function createServer(identity: Identity): McpServer {
 						)
 					: storeError(error, "No notes were listed.");
 			}
-			const notes = toSummaries(page.keys);
+			const notes = toSummaries(page.keys, prefix);
 			const nextCursor = page.list_complete ? undefined : page.cursor;
 			const text =
 				notes.length === 0
@@ -243,23 +248,73 @@ function createServer(identity: Identity): McpServer {
 		},
 	);
 
+	server.registerTool(
+		"list_company_members",
+		{
+			title: "List company members",
+			description:
+				"List the people in the signed-in user's company, with each person's name, email and role. Only company admins can use this; a member gets a 403 error. Use it when the user asks who is in their company or who its admins are.",
+			inputSchema: z.object({}),
+			outputSchema: z.object({
+				members: z.array(Member),
+				total: z.number().describe("How many people are in the company, even if fewer are shown."),
+			}),
+			annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+		},
+		async () => {
+			// Checked here on every call: hiding a tool from a list doesn't stop someone calling it.
+			if (identity.role !== "admin") {
+				return toolError(
+					"403 Forbidden: only a company admin can list its members, and this user's role is member. Don't try again; tell the user to ask an admin of their company.",
+				);
+			}
+			// ponytail: shows the first 100 people. Add a cursor when a company outgrows that.
+			let members: z.infer<typeof Member>[];
+			let total: number;
+			try {
+				const [rows, count] = await env.AUTH_DB.batch<Record<string, unknown>>([
+					env.AUTH_DB.prepare(
+						"SELECT u.name, u.email, m.role FROM member m JOIN user u ON u.id = m.userId WHERE m.organizationId = ? ORDER BY m.createdAt, m.id LIMIT 100",
+					).bind(identity.orgId),
+					env.AUTH_DB.prepare("SELECT COUNT(*) AS total FROM member WHERE organizationId = ?").bind(
+						identity.orgId,
+					),
+				]);
+				members = z.array(Member).parse(rows?.results);
+				total = Number(count?.results[0]?.total);
+			} catch (error) {
+				console.error("Member list failed", error);
+				return toolError(
+					"The member list couldn't be read. Wait a few seconds and try again; if it keeps failing, tell the user the service is unavailable.",
+				);
+			}
+			const lines = members.map((m) => `- ${m.name} <${m.email}> (${m.role})`);
+			return {
+				content: [
+					{ type: "text", text: `${members.length} of ${total} member(s):\n${lines.join("\n")}` },
+				],
+				structuredContent: { members, total },
+			};
+		},
+	);
+
 	// A resource is read, not called: the host app or the user picks which notes to attach.
 	server.registerResource(
 		"note",
 		new ResourceTemplate("note://{id}", {
 			// ponytail: resources/list gets no cursor from the SDK, so it stops at the first
 			// 100 notes. Every note is still reachable by URI and through list_notes, which pages.
-			// Add paging when a company has more than 100 notes.
+			// Add paging when a user has more than 100 notes.
 			list: async () => {
 				let page: KVNamespaceListResult<unknown>;
 				try {
-					page = await env.NOTES.list({ prefix: "note:", limit: 100 });
+					page = await env.NOTES.list({ prefix, limit: 100 });
 				} catch (error) {
 					console.error("KV request failed", error);
 					throw new Error("The notes store didn't respond. Try again in a few seconds.");
 				}
 				return {
-					resources: toSummaries(page.keys).map((n) => ({
+					resources: toSummaries(page.keys, prefix).map((n) => ({
 						uri: noteUri(n.id),
 						name: n.title,
 						title: n.title,
@@ -348,7 +403,8 @@ function createServer(identity: Identity): McpServer {
 // Its notify controls publish to an in-memory bus in this isolate, so only clients
 // holding a subscriptions/listen stream open on the same isolate hear a change.
 // That's fine here: the notification is just a hint to re-list, and resources/list
-// always reads KV fresh.
+// always reads KV fresh. The hint reaches other users' clients too, but it carries no
+// note data, and re-listing only ever shows them their own notes.
 const handler = createMcpHandler(({ authInfo }) => createServer(identityOf(authInfo)));
 
 export default {

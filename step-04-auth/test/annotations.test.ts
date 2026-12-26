@@ -10,6 +10,7 @@ it("advertises an output schema and the right safety hints for every tool", asyn
 		"create_note",
 		"delete_note",
 		"get_note",
+		"list_company_members",
 		"list_notes",
 	]);
 	for (const tool of Object.values(tools)) {
@@ -17,6 +18,7 @@ it("advertises an output schema and the right safety hints for every tool", asyn
 	}
 	expect(tools.list_notes?.annotations).toMatchObject({ readOnlyHint: true });
 	expect(tools.get_note?.annotations).toMatchObject({ readOnlyHint: true });
+	expect(tools.list_company_members?.annotations).toMatchObject({ readOnlyHint: true });
 	expect(tools.create_note?.annotations).toMatchObject({
 		readOnlyHint: false,
 		destructiveHint: false,
