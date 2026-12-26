@@ -1,4 +1,5 @@
 import { type Auth, companiesOf } from "./auth.ts";
+import { isAllowedClientUrl } from "./client-metadata.ts";
 
 export const PAGES = new Set(["/sign-in", "/select-company", "/consent"]);
 
@@ -61,6 +62,7 @@ label { display: block; padding: .5rem 0; }
 button { font: inherit; padding: .6rem 1.1rem; margin: 0 .5rem .5rem 0; border-radius: .5rem; border: 1px solid #1c2024; background: #fff; color: #1c2024; cursor: pointer; }
 button.main { background: #1c2024; color: #fff; }
 button:disabled { opacity: .6; }
+.warning { border-left: 4px solid #b3261e; padding-left: .75rem; }
 #error { color: #b3261e; }`;
 
 function html(title: string, body: string, status = 200): Response {
@@ -117,12 +119,19 @@ export async function renderPage(auth: Auth, db: D1Database, request: Request): 
 	if (!client) {
 		return startAgain();
 	}
-	const app = client.client_name || "An app";
+	// A CIMD client ID is a page on claude.ai or chatgpt.com, so its name can be trusted. An app that
+	// registered itself can claim any name, "Claude" included, so never present that name as fact.
+	const verified = isAllowedClientUrl(client.client_id);
+	const app = verified ? client.client_name || "An app" : "An unverified app";
+	const warning = verified
+		? ""
+		: `<p class="warning">This app calls itself “${escape(client.client_name || "no name")}”, but we can't confirm who made it. Continue only if you set it up yourself.</p>`;
 
 	if (pathname === "/sign-in") {
 		return html(
 			"Sign in to Stockroom Notes",
 			`<p><strong>${escape(app)}</strong> wants to connect to your notes.</p>
+${warning}
 <button class="main" data-action="github">Continue with GitHub</button>`,
 		);
 	}
@@ -154,8 +163,8 @@ export async function renderPage(auth: Auth, db: D1Database, request: Request): 
 	}
 	const scopes = (searchParams.get("scope") ?? "").split(" ").filter((scope) => scope in SCOPES);
 	return html(
-		`Allow ${app} to use your notes?`,
-		`<p>Signed in as <strong>${escape(session.user.email)}</strong> in <strong>${escape(company.name)}</strong>.</p>
+		`Allow ${verified ? app : "an unverified app"} to use your notes?`,
+		`${warning}<p>Signed in as <strong>${escape(session.user.email)}</strong> in <strong>${escape(company.name)}</strong>.</p>
 <p>It will be able to:</p>
 <ul><li>Read, create and delete your notes</li>${scopes.map((scope) => `<li>${SCOPES[scope]}</li>`).join("")}</ul>
 <p>You will return to <strong>${escape(new URL(returnTo).host)}</strong>. Only allow this if you started it.</p>

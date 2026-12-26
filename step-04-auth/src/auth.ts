@@ -36,6 +36,9 @@ export function createAuth(env: AuthEnv) {
 	if (!env.BETTER_AUTH_SECRET || !env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
 		throw new Error("Set BETTER_AUTH_SECRET, GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET.");
 	}
+	if (env.BETTER_AUTH_SECRET.length < 32) {
+		throw new Error("BETTER_AUTH_SECRET must be at least 32 random characters.");
+	}
 	const db = env.AUTH_DB;
 
 	// The company chosen for this connection, or an error if the user is no longer in it.
@@ -69,8 +72,10 @@ export function createAuth(env: AuthEnv) {
 		rateLimit: { enabled: true, storage: "database" },
 		// Cloudflare sets this header itself, so a caller can't fake their address to dodge limits.
 		advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
-		// jwt() adds a second way to get a token, meant for other apps. Ours come only from OAuth.
-		disabledPaths: ["/token"],
+		// Two routes this server doesn't need. /token is a second way to get a token, but ours come
+		// only from OAuth. /oauth2/create-client would let any signed-in user register apps without
+		// the strict limit on /oauth2/register.
+		disabledPaths: ["/token", "/oauth2/create-client"],
 		databaseHooks: {
 			session: {
 				create: {

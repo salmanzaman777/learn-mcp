@@ -405,11 +405,21 @@ function createServer(identity: Identity): McpServer {
 // That's fine here: the notification is just a hint to re-list, and resources/list
 // always reads KV fresh. The hint reaches other users' clients too, but it carries no
 // note data, and re-listing only ever shows them their own notes.
-const handler = createMcpHandler(({ authInfo }) => createServer(identityOf(authInfo)));
+const handler = createMcpHandler(({ authInfo }) => createServer(identityOf(authInfo)), {
+	// Claude and ChatGPT call from their own servers, so no web page needs to read our replies.
+	// The default would tell browsers that any website may.
+	corsOptions: false,
+});
 
 export default {
 	async fetch(request, env): Promise<Response> {
-		const { pathname } = new URL(request.url);
+		const { pathname, protocol, hostname } = new URL(request.url);
+		// workers.dev also answers plain HTTP, where a token could be read on the way. Refuse rather
+		// than redirect, so a wrongly set up app fails at once instead of leaking a token each call.
+		// Local development runs on localhost, so this doesn't affect it.
+		if (protocol === "http:" && hostname === new URL(env.BETTER_AUTH_URL).hostname) {
+			return new Response("Use https:// instead.", { status: 403 });
+		}
 		// Better Auth answers its own routes and the discovery metadata clients look for.
 		if (pathname.startsWith("/api/auth/") || pathname.startsWith("/.well-known/")) {
 			return createAuth(env).handler(request);
