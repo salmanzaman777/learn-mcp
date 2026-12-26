@@ -68,6 +68,49 @@ function storeError(error: unknown, outcome: string) {
 	);
 }
 
+// The tools' and prompt's inputs and outputs. Built once when the Worker starts, not on every
+// request, because building schemas is slow. They hold no user data, so sharing them is safe.
+const ListNotesInput = z.object({
+	limit: z
+		.number()
+		.int()
+		.min(1)
+		.max(50)
+		.default(20)
+		.describe("How many notes to return, 1 to 50. Defaults to 20."),
+	cursor: z
+		.string()
+		.max(1024)
+		.optional()
+		.describe("The nextCursor from a previous list_notes call, to get the next page."),
+});
+const ListNotesOutput = z.object({
+	notes: z.array(NoteSummary),
+	nextCursor: z
+		.string()
+		.optional()
+		.describe("Pass this as cursor to get more notes. Absent on the last page."),
+});
+const GetNoteInput = z.object({ id: NoteId });
+const CreateNoteInput = z.object({
+	title: z.string().trim().min(1).max(120).describe("A short title, e.g. Call Ali Traders."),
+	body: z.string().trim().min(1).max(5000).describe("The note's text, up to 5,000 characters."),
+	category: Category.default("general"),
+});
+const DeleteNoteInput = z.object({ id: NoteId });
+const DeleteNoteOutput = z.object({ id: NoteId, deleted: z.literal(true) });
+const ListMembersInput = z.object({});
+const ListMembersOutput = z.object({
+	members: z.array(Member),
+	total: z.number().describe("How many people are in the company, even if fewer are shown."),
+});
+const SummarizeArgs = z.object({
+	// Named "tag" as the step asks; the notes' categories act as tags.
+	tag: Category.optional().describe(
+		"Only summarize notes in this category: general, customer, order, supplier or product. Leave empty for all notes.",
+	),
+});
+
 // The factory runs once per request: every request gets a brand-new McpServer,
 // so no request's data can leak into another's. The notes themselves live in KV.
 // `identity` was verified for this request, and is the only source of the company and user.
@@ -82,27 +125,8 @@ function createServer(identity: Identity): McpServer {
 			title: "List notes",
 			description:
 				"List the signed-in user's own notes, in no particular order, showing each note's ID, title, category and creation time but not its body. Use this to find a note's ID or to see what notes exist; then call get_note to read one in full.",
-			inputSchema: z.object({
-				limit: z
-					.number()
-					.int()
-					.min(1)
-					.max(50)
-					.default(20)
-					.describe("How many notes to return, 1 to 50. Defaults to 20."),
-				cursor: z
-					.string()
-					.max(1024)
-					.optional()
-					.describe("The nextCursor from a previous list_notes call, to get the next page."),
-			}),
-			outputSchema: z.object({
-				notes: z.array(NoteSummary),
-				nextCursor: z
-					.string()
-					.optional()
-					.describe("Pass this as cursor to get more notes. Absent on the last page."),
-			}),
+			inputSchema: ListNotesInput,
+			outputSchema: ListNotesOutput,
 			annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		},
 		async ({ limit, cursor }) => {
@@ -137,7 +161,7 @@ function createServer(identity: Identity): McpServer {
 			title: "Read a note",
 			description:
 				"Read one note in full, including its body, by ID. Use this when the user wants the contents of a specific note. If you don't have the ID, call list_notes first.",
-			inputSchema: z.object({ id: NoteId }),
+			inputSchema: GetNoteInput,
 			outputSchema: Note,
 			annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		},
@@ -164,16 +188,7 @@ function createServer(identity: Identity): McpServer {
 			title: "Create a note",
 			description:
 				"Save a new note with a title, a body and a category. Use this when the user asks you to note, remember, write down or save something. It always creates a new note and never changes an existing one.",
-			inputSchema: z.object({
-				title: z.string().trim().min(1).max(120).describe("A short title, e.g. Call Ali Traders."),
-				body: z
-					.string()
-					.trim()
-					.min(1)
-					.max(5000)
-					.describe("The note's text, up to 5,000 characters."),
-				category: Category.default("general"),
-			}),
+			inputSchema: CreateNoteInput,
 			outputSchema: Note,
 			annotations: {
 				readOnlyHint: false,
@@ -217,8 +232,8 @@ function createServer(identity: Identity): McpServer {
 			title: "Delete a note",
 			description:
 				"Permanently delete one note by ID. Use this only when the user asks to delete or remove a specific note. If you don't have the ID, call list_notes first.",
-			inputSchema: z.object({ id: NoteId }),
-			outputSchema: z.object({ id: NoteId, deleted: z.literal(true) }),
+			inputSchema: DeleteNoteInput,
+			outputSchema: DeleteNoteOutput,
 			annotations: {
 				readOnlyHint: false,
 				destructiveHint: true,
@@ -254,11 +269,8 @@ function createServer(identity: Identity): McpServer {
 			title: "List company members",
 			description:
 				"List the people in the signed-in user's company, with each person's name, email and role. Only company admins can use this; a member gets a 403 error. Use it when the user asks who is in their company or who its admins are.",
-			inputSchema: z.object({}),
-			outputSchema: z.object({
-				members: z.array(Member),
-				total: z.number().describe("How many people are in the company, even if fewer are shown."),
-			}),
+			inputSchema: ListMembersInput,
+			outputSchema: ListMembersOutput,
 			annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		},
 		async () => {
@@ -366,12 +378,7 @@ function createServer(identity: Identity): McpServer {
 			title: "Summarize my notes",
 			description:
 				"Summarize saved notes: key points, follow-ups and anything urgent, optionally for one category.",
-			argsSchema: z.object({
-				// Named "tag" as the step asks; the notes' categories act as tags.
-				tag: Category.optional().describe(
-					"Only summarize notes in this category: general, customer, order, supplier or product. Leave empty for all notes.",
-				),
-			}),
+			argsSchema: SummarizeArgs,
 		},
 		({ tag }) => ({
 			messages: [
