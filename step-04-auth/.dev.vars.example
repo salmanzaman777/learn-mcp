@@ -1,0 +1,7 @@
+# Copy to .dev.vars (git-ignored) for local development. Never commit real values.
+# Any random text of 32 characters or more. Signs cookies and encrypts the token-signing keys.
+BETTER_AUTH_SECRET=replace-with-32-or-more-random-characters
+# From your GitHub OAuth app. Only the deployed server signs in with GitHub in this step,
+# so these can stay as placeholders locally.
+GITHUB_CLIENT_ID=placeholder
+GITHUB_CLIENT_SECRET=placeholder

@@ -18,6 +18,13 @@ export default defineConfig({
 				name: "learn-mcp-step-04-auth",
 				id: "ba66949f-4c7b-4f27-9707-565be8d2baec",
 			}),
+			// This server's public address. Tokens are issued by it and only valid for its /mcp,
+			// so it must match the deployed URL exactly. Not a secret.
+			BETTER_AUTH_URL: bindings.text("https://learn-mcp-step-04.bi-genie.workers.dev"),
+			// Values are set with `cf workers secrets update <NAME>`, never written here.
+			BETTER_AUTH_SECRET: bindings.secret(),
+			GITHUB_CLIENT_ID: bindings.secret(),
+			GITHUB_CLIENT_SECRET: bindings.secret(),
 		},
 		observability: {
 			enabled: true,

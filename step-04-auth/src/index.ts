@@ -2,6 +2,8 @@ import { McpServer, ResourceNotFoundError, ResourceTemplate } from "@modelcontex
 import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
+import { createAuth } from "./auth.ts";
+import { PAGES, renderPage } from "./pages.ts";
 
 // One schema per shape gives the TypeScript type, the runtime check and the JSON Schema.
 const Category = z
@@ -347,7 +349,16 @@ function createServer(): McpServer {
 const handler = createMcpHandler(createServer);
 
 export default {
-	fetch(request, env, ctx): Promise<Response> {
+	async fetch(request, env, ctx): Promise<Response> {
+		const { pathname } = new URL(request.url);
+		// Better Auth answers its own routes and the discovery metadata clients look for.
+		if (pathname.startsWith("/api/auth/") || pathname.startsWith("/.well-known/")) {
+			return createAuth(env).handler(request);
+		}
+		if (request.method === "GET" && PAGES.has(pathname)) {
+			return renderPage(createAuth(env), env.AUTH_DB, request);
+		}
+		// Not protected yet: instruction 5 puts a token check in front of this.
 		return handler(request, env, ctx);
 	},
 } satisfies ExportedHandler<Env>;
