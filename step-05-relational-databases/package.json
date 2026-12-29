@@ -11,7 +11,9 @@
 		"test": "vp test",
 		"typecheck": "cf workers types && tsc",
 		"db:migrate:dev": "node --env-file=db/.env.dev scripts/migrate.ts",
-		"db:migrate:step-05": "node --env-file=db/.env.step-05 scripts/migrate.ts"
+		"db:migrate:step-05": "node --env-file=db/.env.step-05 scripts/migrate.ts",
+		"db:seed:dev": "node --env-file=db/.env.dev scripts/seed.ts",
+		"db:seed:step-05": "node --env-file=db/.env.step-05 scripts/seed.ts"
 	},
 	"dependencies": {
 		"@better-auth/cimd": "1.7.32",

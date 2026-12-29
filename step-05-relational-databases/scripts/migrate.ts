@@ -81,16 +81,22 @@ export async function readMigrations(dir: string): Promise<Migration[]> {
 	);
 }
 
-async function main() {
+// Opens the database named in the env file. Also used by scripts/seed.ts.
+export async function connect(): Promise<Client> {
 	const url = process.env.MIGRATE_DATABASE_URL;
 	if (!url) throw new Error("Set MIGRATE_DATABASE_URL in the env file (see db/.env.example).");
 	refusePooled(url);
 	const db = new Client({ connectionString: url, connectionTimeoutMillis: 15_000 });
 	db.on("error", (error) => console.error("Database connection failed:", error.message));
+	await db.connect();
+	const { rows } = await db.query<{ server_version: string }>("SHOW server_version");
+	console.log(`Connected to ${db.host}, Postgres ${rows[0]?.server_version}`);
+	return db;
+}
+
+async function main() {
+	const db = await connect();
 	try {
-		await db.connect();
-		const { rows } = await db.query<{ server_version: string }>("SHOW server_version");
-		console.log(`Connected to ${db.host}, Postgres ${rows[0]?.server_version}`);
 		const applied = await migrate(db, await readMigrations("db/migrations"));
 		console.log(applied.length ? `Applied: ${applied.join(", ")}` : "Nothing new to apply.");
 	} finally {
