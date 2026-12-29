@@ -150,7 +150,7 @@ Book: [19.4](https://agentfactory.panaversity.org/building-ai-workers/business-d
 
 ## Practice
 
-Practice: (to be answered on my own)
+Practice: 1 C, 2 A, 3 D, 4 B, 5 A, 6 C, 7 B, 8 D, 9 A, 10 C, 11 D, 12 C, 13 B, 14 B, 15 A
 
 ## Reflection
 
