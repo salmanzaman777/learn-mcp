@@ -9,7 +9,9 @@
 		"check": "cf workers types && vp check",
 		"format": "vp fmt",
 		"test": "vp test",
-		"typecheck": "cf workers types && tsc"
+		"typecheck": "cf workers types && tsc",
+		"db:migrate:dev": "node --env-file=db/.env.dev scripts/migrate.ts",
+		"db:migrate:step-05": "node --env-file=db/.env.step-05 scripts/migrate.ts"
 	},
 	"dependencies": {
 		"@better-auth/cimd": "1.7.32",
@@ -17,6 +19,7 @@
 		"@modelcontextprotocol/server": "2.4.0",
 		"agents": "0.37.1",
 		"better-auth": "1.7.32",
+		"pg": "8.23.1",
 		"zod": "4.6.7"
 	},
 	"devDependencies": {
@@ -24,7 +27,9 @@
 		"@cloudflare/vite-plugin": "^2.0.0",
 		"@cloudflare/vitest-plugin": "^1.8.3",
 		"@types/node": "26.6.12",
+		"@types/pg": "8.23.1",
 		"cf": "^1.2.0",
+		"embedded-postgres": "18.7.0-beta.19",
 		"typescript": "7.1.2",
 		"vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
 		"vite-plus": "1.10.0",

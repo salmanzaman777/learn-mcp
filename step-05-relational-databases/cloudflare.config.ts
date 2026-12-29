@@ -25,6 +25,8 @@ export default defineConfig({
 			BETTER_AUTH_SECRET: bindings.secret(),
 			GITHUB_CLIENT_ID: bindings.secret(),
 			GITHUB_CLIENT_SECRET: bindings.secret(),
+			// Neon's pooled connection string. Business data only; sign-in data stays in D1.
+			DATABASE_URL: bindings.secret(),
 		},
 		observability: {
 			enabled: true,

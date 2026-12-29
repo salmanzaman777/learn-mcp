@@ -5,3 +5,5 @@ BETTER_AUTH_SECRET=replace-with-32-or-more-random-characters
 # so these can stay as placeholders locally.
 GITHUB_CLIENT_ID=placeholder
 GITHUB_CLIENT_SECRET=placeholder
+# Your Neon dev branch, with connection pooling on.
+DATABASE_URL=postgresql://user:password@your-branch-pooler.region.aws.neon.tech/neondb?sslmode=verify-full
