@@ -1,5 +1,4 @@
-<!-- Fill in after the deploy. This URL must be the first line. -->
-Live server: (not deployed yet)
+Live server: https://learn-mcp-step-05.bi-genie.workers.dev/mcp
 
 # Step 05 notes: Relational Databases and Normal Forms with Neon
 
