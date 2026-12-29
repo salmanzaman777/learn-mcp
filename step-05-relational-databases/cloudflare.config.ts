@@ -8,10 +8,6 @@ export default defineConfig({
 		compatibilityDate: "2026-12-29",
 		entrypoint,
 		env: {
-			// The notes tools copied from step 4, until sales data in Neon replaces them. No id on purpose:
-			// step 4 keeps its own namespace, so do not deploy this step while the binding is here.
-			// Local dev and tests use a simulated namespace, not this one.
-			NOTES: bindings.kv(),
 			// Sign-in data only: users, sessions, companies and connected apps. Created with
 			// `cf d1 create --name learn-mcp-step-05-auth`. Local dev and tests use a simulated one.
 			AUTH_DB: bindings.d1({

@@ -34,6 +34,13 @@ export default defineConfig(async () => {
 				},
 			}),
 		],
-		test: { globalSetup: ["./test/postgres.ts"], setupFiles: ["./test/setup.ts"] },
+		test: {
+			globalSetup: ["./test/postgres.ts"],
+			setupFiles: ["./test/setup.ts"],
+			// The first test or beforeAll in a file also waits for the Worker to start and a whole sign-in, which can
+			// pass the default limits (5 and 10 seconds) on a busy computer.
+			testTimeout: 20_000,
+			hookTimeout: 30_000,
+		},
 	};
 });

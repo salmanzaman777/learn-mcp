@@ -103,7 +103,7 @@ ${body}
 const startAgain = () =>
 	html(
 		"Start again from your AI app",
-		"<p>This link has expired or is incomplete. Go back to Claude or ChatGPT and connect Stockroom Notes again.</p>",
+		"<p>This link has expired or is incomplete. Go back to Claude or ChatGPT and connect Stockroom Sales again.</p>",
 		400,
 	);
 
@@ -129,8 +129,8 @@ export async function renderPage(auth: Auth, db: D1Database, request: Request): 
 
 	if (pathname === "/sign-in") {
 		return html(
-			"Sign in to Stockroom Notes",
-			`<p><strong>${escape(app)}</strong> wants to connect to your notes.</p>
+			"Sign in to Stockroom Sales",
+			`<p><strong>${escape(app)}</strong> wants to connect to your company's sales.</p>
 ${warning}
 <button class="main" data-action="github">Continue with GitHub</button>`,
 		);
@@ -150,7 +150,7 @@ ${warning}
 		);
 		return html(
 			"Choose a company",
-			`<p><strong>${escape(app)}</strong> will only see your notes in the company you choose.</p>
+			`<p><strong>${escape(app)}</strong> will only see the sales of the company you choose.</p>
 <fieldset><legend>Your companies</legend>${choices.join("")}</fieldset>
 <p><button class="main" data-action="company">Continue</button></p>`,
 		);
@@ -163,10 +163,10 @@ ${warning}
 	}
 	const scopes = (searchParams.get("scope") ?? "").split(" ").filter((scope) => scope in SCOPES);
 	return html(
-		`Allow ${verified ? app : "an unverified app"} to use your notes?`,
+		`Allow ${verified ? app : "an unverified app"} to read your company's sales?`,
 		`${warning}<p>Signed in as <strong>${escape(session.user.email)}</strong> in <strong>${escape(company.name)}</strong>.</p>
 <p>It will be able to:</p>
-<ul><li>Read, create and delete your notes</li>${scopes.map((scope) => `<li>${SCOPES[scope]}</li>`).join("")}</ul>
+<ul><li>Read your company's sales, with its customers' names and cities</li><li>See the names and emails of the people in your company, if you are an admin</li>${scopes.map((scope) => `<li>${SCOPES[scope]}</li>`).join("")}</ul>
 <p>You will return to <strong>${escape(new URL(returnTo).host)}</strong>. Only allow this if you started it.</p>
 <button class="main" data-action="allow">Allow</button><button data-action="deny">Deny</button>`,
 	);

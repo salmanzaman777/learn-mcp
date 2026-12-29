@@ -3,28 +3,34 @@ import { listTools } from "./rpc.ts";
 
 // Hosts decide what to auto-approve and what to confirm from these hints,
 // so a wrong hint is a safety bug, not a cosmetic one.
-it("advertises an output schema and the right safety hints for every tool", async () => {
-	const tools = Object.fromEntries((await listTools()).map((t) => [t.name, t]));
-
-	expect(Object.keys(tools).toSorted()).toEqual([
-		"create_note",
-		"delete_note",
-		"get_note",
+it("offers four tools, each read-only with an output schema", async () => {
+	const tools = await listTools();
+	expect(tools.map(({ name }) => name).toSorted()).toEqual([
+		"answer_business_question",
+		"compare_designs",
+		"describe_schema",
 		"list_company_members",
-		"list_notes",
 	]);
-	for (const tool of Object.values(tools)) {
+	for (const tool of tools) {
 		expect(tool.outputSchema).toBeDefined();
+		expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
 	}
-	expect(tools.list_notes?.annotations).toMatchObject({ readOnlyHint: true });
-	expect(tools.get_note?.annotations).toMatchObject({ readOnlyHint: true });
-	expect(tools.list_company_members?.annotations).toMatchObject({ readOnlyHint: true });
-	expect(tools.create_note?.annotations).toMatchObject({
-		readOnlyHint: false,
-		destructiveHint: false,
-	});
-	expect(tools.delete_note?.annotations).toMatchObject({
-		readOnlyHint: false,
-		destructiveHint: true,
-	});
+});
+
+it("offers ten questions by name, and no way to pass SQL or a company", async () => {
+	const tools = Object.fromEntries((await listTools()).map((t) => [t.name, t.inputSchema]));
+	expect(Object.keys(tools.answer_business_question?.properties ?? {}).toSorted()).toEqual([
+		"from",
+		"limit",
+		"question",
+		"to",
+	]);
+	expect(tools.answer_business_question?.properties.question?.enum).toHaveLength(10);
+	expect(Object.keys(tools.compare_designs?.properties ?? {}).toSorted()).toEqual([
+		"from",
+		"limit",
+		"question",
+		"to",
+	]);
+	expect(tools.describe_schema?.properties).toEqual({});
 });

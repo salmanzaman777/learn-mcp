@@ -1,14 +1,17 @@
 import { env } from "cloudflare:workers";
-import { afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
+import { beforeAll, expect, it } from "vite-plus/test";
 import { createAuth } from "../src/auth.ts";
+import { COMPARISONS, QUESTIONS } from "../src/sales.ts";
+import { addSmallShop, withWritableDb } from "./company.ts";
 import { addCompany, claimsOf, connect } from "./oauth.ts";
-import { callTool, rpc } from "./rpc.ts";
+import { callTool } from "./rpc.ts";
 
-// Two people in the same company: Amna is its admin, Bilal a member.
+// Two people in the same company: Amna is its admin, Bilal a member. Rana has another company,
+// whose rows use the same IDs and share a customer's email with Amna's, so a query that forgets
+// the company would mix the two up.
 let amna: string;
 let bilal: string;
-let noteId: string;
-const SECRET = "Ali Traders pays late.";
+let rana: string;
 
 // A second token for the same person, but for another company they belong to.
 async function tokenFor(token: string, orgId: string): Promise<string> {
@@ -34,60 +37,78 @@ beforeAll(async () => {
 		.run();
 	bilal = await tokenFor(bilalAlone, String(orgId));
 
-	const created = await callTool("create_note", { title: "Private", body: SECRET }, 1, amna);
-	noteId = String(created.result.structuredContent.id);
-});
-afterEach(() => {
-	vi.restoreAllMocks();
-});
-
-it("stores a note under its company and owner", async () => {
-	const { sub, org_id } = claimsOf(amna);
-	expect(await env.NOTES.get(`org:${org_id}:user:${sub}:note:${noteId}`)).toContain(SECRET);
-});
-
-it("doesn't let a colleague list, read or delete another user's note", async () => {
-	const list = await callTool("list_notes", {}, 1, bilal);
-	expect(list.result.structuredContent.notes).toEqual([]);
-
-	for (const tool of ["get_note", "delete_note"]) {
-		const reply = await callTool(tool, { id: noteId }, 1, bilal);
-		expect(reply.result.isError).toBe(true);
-		expect(JSON.stringify(reply)).not.toContain(SECRET);
-	}
-	// Still there for its owner, so the delete really did nothing.
-	const mine = await callTool("get_note", { id: noteId }, 1, amna);
-	expect(mine.result.structuredContent.body).toBe(SECRET);
-});
-
-it("doesn't leak another user's note through note:// resources", async () => {
-	const listed = await rpc("resources/list", {}, bilal);
-	expect(listed.result?.resources).toEqual([]);
-	const read = await rpc("resources/read", { uri: `note://${noteId}` }, bilal);
-	expect(read.error?.code).toBe(-32602);
-	expect((await rpc("resources/read", { uri: `note://${noteId}` }, amna)).error).toBeUndefined();
-});
-
-it("keeps one person's notes separate between their companies", async () => {
-	const shop = await addCompany(claimsOf(amna).sub, "Amna Shop", "admin");
-	const amnaAtShop = await tokenFor(amna, shop);
-	expect((await callTool("list_notes", {}, 1, amnaAtShop)).result.structuredContent.notes).toEqual(
-		[],
-	);
-	expect((await callTool("get_note", { id: noteId }, 1, amnaAtShop)).result.isError).toBe(true);
-});
-
-it("drops any key outside the caller's prefix, whatever the store returns", async () => {
-	const { sub, org_id } = claimsOf(amna);
-	const name = `org:${org_id}:user:${sub}:note:${noteId}`;
-	const metadata = { title: "Private", category: "general", createdAt: "2026-12-26T00:00:00Z" };
-	vi.spyOn(env.NOTES, "list").mockResolvedValue({
-		keys: [{ name, metadata }],
-		list_complete: true,
-		cacheStatus: null,
+	rana = await connect({ id: 3010, login: "rana", name: "Rana", email: "rana@example.com" });
+	await addSmallShop(claimsOf(amna).org_id);
+	const rival = claimsOf(rana).org_id;
+	await withWritableDb(async (db) => {
+		const rows = {
+			customers: "1, 'Rival Buyer', 'beena@shop.example', 'Rivalabad'",
+			categories: "1, 'Rival Goods'",
+			products: "1, 'Rival Thing', 1, 7",
+			orders: "1, 1, '2026-01-10'",
+			order_items: "1, 1, 1, 7",
+			// Two cities and two products in a cell, so every anomaly has something to leak.
+			"staging.flat_sales": `1, 1, '2026-01-10', 'Rival Buyer', 'beena@shop.example', 'Rivalabad',
+				'Rival Thing; Rival Extra', 'Rival Goods; Rival Goods', '7; 7', '1; 1'`,
+		};
+		for (const [table, values] of Object.entries(rows)) {
+			await db.query(`INSERT INTO ${table} VALUES ($1, ${values})`, [rival]);
+		}
+		await db.query(
+			`INSERT INTO staging.flat_sales VALUES ($1, 2, 2, '2026-01-11', 'Rival Buyer',
+				'beena@shop.example', 'Rivalpur', 'Rival Thing', 'Rival Goods', '7', '1')`,
+			[rival],
+		);
 	});
-	const list = await callTool("list_notes", { cursor: "from-someone-else" }, 1, bilal);
-	expect(list.result.structuredContent.notes).toEqual([]);
+});
+
+const everyCall = [
+	["describe_schema", {}] as const,
+	...Object.keys(QUESTIONS).map((question) => ["answer_business_question", { question }] as const),
+	...Object.keys(COMPARISONS).map((question) => ["compare_designs", { question }] as const),
+];
+
+it.each(everyCall)("%s %j shows each company its own sales only", async (tool, args) => {
+	const mine = JSON.stringify(await callTool(tool, args, 1, amna));
+	const theirs = JSON.stringify(await callTool(tool, args, 1, rana));
+	expect(mine).not.toContain("Rival");
+	expect(theirs).not.toMatch(/Anwar|Beena|Basmati|Green Tea|Oolong|Multan|Karachi/);
+	// Totals carry no names, so check the numbers too: 1450 in one company and 7 in the other.
+	expect(mine).not.toContain("1457");
+	expect(theirs).not.toContain("1457");
+	expect(mine).not.toEqual(theirs);
+});
+
+it("doesn't call a customer moved because another company has them in two cities", async () => {
+	const reply = await callTool("compare_designs", { question: "revenue_by_city" }, 1, amna);
+	expect(reply.result.structuredContent.anomalies).toMatchObject({
+		customersWithSeveralCities: [
+			{ customer: "Anwar", city: "Lahore", rows: 1 },
+			{ customer: "Anwar", city: "Multan", rows: 1 },
+		],
+	});
+});
+
+it("ignores a company or SQL that the model adds to the input", async () => {
+	const args = {
+		question: "best_customers",
+		sql: "SELECT 1",
+		org_id: "org_demo",
+		orgId: "org_demo",
+	};
+	const extra = await callTool("answer_business_question", args, 1, rana);
+	expect(extra.result.structuredContent.rows).toEqual([
+		{ customer: "Rival Buyer", city: "Rivalabad", orders: 1, revenue: 7 },
+	]);
+});
+
+it("shows colleagues the same sales, and one person different sales in each company", async () => {
+	const ask = async (token: string) =>
+		(await callTool("answer_business_question", { question: "top_products" }, 1, token)).result
+			.structuredContent.rows;
+	expect(await ask(bilal)).toEqual(await ask(amna));
+	const shop = await addCompany(claimsOf(amna).sub, "Amna Shop", "admin");
+	expect(await ask(await tokenFor(amna, shop))).toEqual([]);
 });
 
 it("refuses list_company_members for a member, with a reason", async () => {

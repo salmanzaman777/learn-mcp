@@ -18,6 +18,11 @@ const ToolList = z.object({
 		tools: z.array(
 			z.object({
 				name: z.string(),
+				inputSchema: z.object({
+					properties: z
+						.record(z.string(), z.looseObject({ enum: z.array(z.string()).optional() }))
+						.default({}),
+				}),
 				outputSchema: z.object({}).loose().optional(),
 				annotations: z.record(z.string(), z.unknown()).default({}),
 			}),
@@ -56,20 +61,6 @@ async function post<T>(
 		? text
 		: (text.split("\n").find((line) => line.startsWith("data: ")) ?? "").slice(6);
 	return schema.parse(JSON.parse(json));
-}
-
-// Any JSON-RPC method, for resources and prompts. The reply holds either a result or an error.
-const AnyReply = z.object({
-	result: z.record(z.string(), z.unknown()).optional(),
-	error: z.object({ code: z.number(), message: z.string() }).optional(),
-});
-
-export async function rpc(
-	method: string,
-	params: object,
-	asUser?: string,
-): Promise<z.infer<typeof AnyReply>> {
-	return post(AnyReply, 1, method, params, asUser);
 }
 
 export async function callTool(

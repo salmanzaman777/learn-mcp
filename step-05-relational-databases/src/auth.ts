@@ -54,7 +54,7 @@ export function createAuth(env: AuthEnv) {
 	}
 
 	const auth = betterAuth({
-		appName: "Stockroom Notes",
+		appName: "Stockroom Sales",
 		// Our public address. Better Auth's routes live under /api/auth, so the issuer is
 		// `${baseURL}/api/auth`. Requests from any other website's pages are refused.
 		baseURL: env.BETTER_AUTH_URL,
