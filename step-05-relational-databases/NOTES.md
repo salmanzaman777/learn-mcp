@@ -3,13 +3,15 @@ Live server: https://learn-mcp-step-05.bi-genie.workers.dev/mcp
 # Step 05 notes: Relational Databases and Normal Forms with Neon
 
 Route: FDE Hackathon
-Hours: in class 0 · at home ___ · total ___
+Hours: in class 0 · at home 9 · total 9
 
-Claude Code wrote the migrations, seed script and tests, and drafted the walkthrough and diagram below. <!-- Say what you checked, changed and did yourself. -->
+I used Claude Code to write the migrations, seed script and tests, and to draft the normalization walkthrough and ER diagram. I used Codex to cross-check the design decisions against the migrations and review the company-filtering issue in the spreadsheet test. My main takeaway was that getting the expected numbers is only meaningful when the query is reading the right company's data.
 
 ## What I built and how to run it
 
-<!-- In your own words. -->
+I extended my existing authenticated MCP server into a sales assistant for Stockroom. I connected it to Neon Postgres, kept authentication in D1 and converted a messy spreadsheet of 467 rows into five related tables through 1NF, 2NF and 3NF, preserving all 240 orders and 479 order lines.
+
+I added three read-only tools that let Claude and ChatGPT explain the database schema, answer ten predefined business questions and compare the original spreadsheet with the normalized design. Each query is scoped to the signed-in user's company, and the model cannot supply its own SQL.
 
 - `npm run db:migrate:dev` applies the migrations to the dev branch, and `npm run db:migrate:step-05` to the `step-05` branch.
 - `npm run db:seed:step-05 -- <company ID>` copies the demo company's sales into my company.
@@ -139,18 +141,19 @@ Book: [19.4](https://agentfactory.panaversity.org/building-ai-workers/business-d
 
 ## My decisions
 
-<!-- Check these three, change what you disagree with, and add your own. -->
-
-- **Ali Traders is in Karachi**, the city on their latest order. The cost: the design no longer knows they were in Lahore, so sales by city now count all their orders under Karachi. 292,190 of their 521,570 was sold on rows that said Lahore. If Stockroom needs sales by the city at the time, the order should keep its own copy of the city, as the order line does with the price.
-- **A product's current price is its latest sale price**, because the spreadsheet has no price list.
-- **The spreadsheet's order number is the `order_id`.** New orders start at 1241.
+- **Ali Traders' current city.** I chose Karachi because it appears on their latest order, even though Lahore appears on more rows (42 against 29). The latest record is the best available indication of their current city. This means historical sales of 292,190 originally recorded against Lahore are now attributed to Karachi in customer-based reports. If Stockroom needs historically accurate sales by city, I would also store the city on each order at the time of sale.
+- **Current product prices.** The spreadsheet has no separate price list, so I used the latest recorded sale price as the starting catalogue price. I kept the actual selling price on each order line so future price changes cannot alter historical revenue.
+- **Original order numbers.** I retained the spreadsheet's order numbers as `order_id` so that every migrated order can be traced back to its original record. New order numbers start at 1241.
+- **Company-level data integrity.** I included `org_id` in every primary, foreign and unique key. This allows different companies to use the same order numbers and customer emails while preventing records from being linked across companies.
+- **Fixed business queries.** I chose ten predefined, parameterized queries instead of allowing the model to generate and execute SQL. This gives me control over what the server can access and makes each business question easier to test.
+- **Keeping the original spreadsheet.** I retained `staging.flat_sales` so I can compare both designs against the same source data and demonstrate exactly how inconsistent records affect business reports.
 
 ## Practice
 
-Practice:
+Practice: (to be answered on my own)
 
 ## Reflection
 
-- What I learned:
-- What was hard, and how I got past it:
-- What I will learn next on my own:
+- What I learned: I learned how normalization removes inconsistencies, why historical prices belong on order lines and how company-aware keys protect relationships between records.
+- What was hard, and how I got past it: The spreadsheet test passed when the tests ran in two halves but failed during a full run. The issue was a missing company filter, which allowed records created by other tests to affect the results. Restricting the query to `org_demo` resolved the problem and showed me why running the complete test suite matters.
+- What I will learn next on my own: I will explore PostgreSQL row-level security and test how it prevents one company from reading another company's data even when a developer accidentally leaves out the company filter.
